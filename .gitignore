@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Tooling caches
+.mypy_cache/
+.pytest_cache/
+.flake8_cache/
+.ruff_cache/
+
+# Generated at runtime: this directory must never be committed
+data/output/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

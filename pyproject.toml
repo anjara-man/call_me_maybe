@@ -1,0 +1,31 @@
+[project]
+name = "call-me-maybe"
+version = "0.1.0"
+description = "Function calling with a small LLM and constrained decoding (42 curriculum)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "pydantic>=2.7",
+]
+
+[dependency-groups]
+dev = [
+    "flake8>=7.1.0",
+    "mypy>=1.11.0",
+    "pytest>=8.2.0",
+]
+
+[tool.uv]
+# The code is run as `python -m src`, there is nothing to build or install.
+package = false
+
+[tool.pytest.ini_options]
+# The project is run as `python -m src`, so the repository root must be
+# importable when the tests run.
+pythonpath = ["."]
+
+[tool.mypy]
+python_version = "3.10"
+# llm_sdk is provided by the subject: it is not our code to type-check.
+exclude = '(^|/)(llm_sdk|\.venv)/'
