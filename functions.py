@@ -1,6 +1,3 @@
-# ABOUTME: Implementations of the callable functions described in data/input/functions_definition.json.
-# ABOUTME: Maps the function names emitted by the model to plain Python callables.
-
 from __future__ import annotations
 
 import math
@@ -24,7 +21,8 @@ def fn_get_square_root(a: float) -> float:
     return math.sqrt(a)
 
 
-def fn_substitute_string_with_regex(source_string: str, regex: str, replacement: str) -> str:
+def fn_substitute_string_with_regex(
+        source_string: str, regex: str, replacement: str) -> str:
     return re.sub(regex, replacement, source_string)
 
 
@@ -38,7 +36,9 @@ REGISTRY: dict[str, Callable[..., Any]] = {
 
 
 def call_function(name: str, parameters: dict) -> Any:
-    """Run the decoded call. Unknown names raise instead of silently failing."""
+    """Run the decoded call.
+    Unknown names raise instead of silently failing.
+    """
     try:
         function = REGISTRY[name]
     except KeyError:

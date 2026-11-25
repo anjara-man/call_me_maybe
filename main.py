@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-# ABOUTME: Entry point: turns natural-language prompts into function calls with a local LLM.
-# ABOUTME: Reads the function definitions and the test prompts, writes the JSON results file.
-
 from __future__ import annotations
 
 import argparse
@@ -28,12 +25,18 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Function calling with constrained decoding on a local small LLM."
     )
-    parser.add_argument("--functions", default="data/input/functions_definition.json")
-    parser.add_argument("--prompts", default="data/input/function_calling_tests.json")
-    parser.add_argument("--output", default="data/output/function_calling_results.json")
-    parser.add_argument("--model", default="Qwen/Qwen3-0.6B")
-    parser.add_argument("--max-new-tokens", type=int, default=200)
-    parser.add_argument("--quiet", action="store_true", help="only print the final JSON")
+    parser.add_argument(
+        "--functions", default="data/input/functions_definition.json")
+    parser.add_argument(
+        "--prompts", default="data/input/function_calling_tests.json")
+    parser.add_argument(
+        "--output", default="data/output/function_calling_results.json")
+    parser.add_argument(
+        "--model", default="Qwen/Qwen3-0.6B")
+    parser.add_argument(
+        "--max-new-tokens", type=int, default=200)
+    parser.add_argument(
+        "--quiet", action="store_true", help="only print the final JSON")
     return parser.parse_args(argv)
 
 
@@ -49,7 +52,6 @@ def load_inventory(model) -> TokenInventory:
     try:
         return TokenInventory.from_file(model.get_path_to_vocab_file())
     except Exception:
-        # Models without a byte-level vocab.json still ship a tokenizer.json.
         return TokenInventory.from_file(model.get_path_to_tokenizer_file())
 
 
@@ -63,7 +65,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     grammar = CallGrammar(functions)
     engine = LogitsEngine(model)
     if not args.quiet:
-        print(f"model loaded in {load_seconds:.1f}s; vocab size {len(inventory.tokens)}")
+        print(
+            f"model loaded in {load_seconds:.1f}s; vocab size {len(
+                inventory.tokens)}")
 
     results = []
     started = time.time()
@@ -81,7 +85,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = None
         try:
             result = call_function(call["name"], call["parameters"])
-        except Exception as error:  # the JSON is valid, the execution may still fail
+        except Exception as error:
             result = {"error": f"{type(error).__name__}: {error}"}
 
         record = {
