@@ -81,9 +81,9 @@
     "parameters": {
       "source_string": "Programming is fun",
       "regex": "([aeiouAEIOU])",
-      "replacement": "*"
+      "replacement": "**"
     },
-    "result": "Pr*gr*mm*ng *s f*n"
+    "result": "Pr**gr**mm**ng **s f**n"
   },
   {
     "prompt": "Substitute the word 'cat' with 'dog' in 'The cat sat on the mat with another cat'",

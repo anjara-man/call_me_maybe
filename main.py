@@ -10,12 +10,7 @@ import os
 import time
 from typing import Any, Sequence
 
-from function_calling import (
-    CallGrammar,
-    LogitsEngine,
-    TokenInventory,
-    decode_call,
-)
+from function_calling import Engine, Vocab, decode_call
 from functions import call_function
 
 
@@ -32,7 +27,6 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--prompts", default="data/input/function_calling_tests.json")
     parser.add_argument("--output", default="data/output/function_calling_results.json")
     parser.add_argument("--model", default="Qwen/Qwen3-0.6B")
-    parser.add_argument("--max-new-tokens", type=int, default=200)
     parser.add_argument("--quiet", action="store_true", help="only print the final JSON")
     return parser.parse_args(argv)
 
@@ -45,12 +39,9 @@ def load_model(model_name: str):
     return model, time.time() - started
 
 
-def load_inventory(model) -> TokenInventory:
-    try:
-        return TokenInventory.from_file(model.get_path_to_vocab_file())
-    except Exception:
-        # Models without a byte-level vocab.json still ship a tokenizer.json.
-        return TokenInventory.from_file(model.get_path_to_tokenizer_file())
+def load_vocab(model) -> Vocab:
+    """Classe une seule fois les tokens du vocabulaire par famille."""
+    return Vocab(model)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -59,25 +50,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     prompts = load_json(args.prompts)
 
     model, load_seconds = load_model(args.model)
-    inventory = load_inventory(model)
-    grammar = CallGrammar(functions)
-    engine = LogitsEngine(model)
+    vocab = load_vocab(model)
+    engine = Engine(model)
     if not args.quiet:
-        print(f"model loaded in {load_seconds:.1f}s; vocab size {len(inventory.tokens)}")
+        print(f"model loaded in {load_seconds:.1f}s; vocab size {len(vocab.text)}")
 
     results = []
     started = time.time()
     for index, item in enumerate(prompts, start=1):
         prompt = item["prompt"]
-        call = decode_call(
-            model,
-            grammar,
-            inventory,
-            prompt,
-            functions,
-            max_new_tokens=args.max_new_tokens,
-            engine=engine,
-        )
+        call = decode_call(model, functions, prompt, engine=engine, vocab=vocab)
         result = None
         try:
             result = call_function(call["name"], call["parameters"])
