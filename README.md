@@ -75,9 +75,12 @@ greedy decoding is used.
 TODO: key choices, for example:
 
 - `pydantic` models for the input schema and for the output format;
-- one module per concern (`loader`, `prompt`, `vocab`, `grammar`, `decoder`);
-- validating and coercing the generated arguments before writing them;
-- graceful failure per prompt instead of aborting the whole run.
+- a deliberately small code base, one file per concern: `models` (schemas),
+  `data` (input/output), `grammar` (what may be generated), `decoder` (how it
+  is generated) and `cli` (the command line);
+- bad files raise `ValueError` with a readable message, which `main` catches:
+  the user never sees a traceback;
+- one failing prompt is reported and skipped instead of aborting the run.
 
 ## Performance analysis
 

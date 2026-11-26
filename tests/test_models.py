@@ -4,21 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from src.errors import SchemaValidationError
-from src.models import (
-    FunctionCall,
-    FunctionCatalog,
-    FunctionSpec,
-    ParameterSpec,
-    coerce_parameters,
-)
+from src.models import FunctionSpec, ParameterSpec, build_call
 
 
-def make_spec() -> FunctionSpec:
-    """Return a two-argument ``add`` function used by several tests."""
+def add_spec() -> FunctionSpec:
+    """Return a two-argument ``add`` function."""
     return FunctionSpec(
         name="fn_add_numbers",
-        description="Add two numbers.",
         parameters={
             "a": ParameterSpec(type="number"),
             "b": ParameterSpec(type="number"),
@@ -26,55 +18,58 @@ def make_spec() -> FunctionSpec:
     )
 
 
-def test_catalog_lists_names_in_order() -> None:
-    """The catalog keeps the declaration order and exposes names."""
-    catalog = FunctionCatalog.model_validate(
-        [
-            {"name": "fn_b", "parameters": {}},
-            {"name": "fn_a", "parameters": {}},
-        ]
-    )
-    assert catalog.names == ["fn_b", "fn_a"]
-    assert catalog.by_name("fn_a") is not None
-    assert catalog.by_name("fn_missing") is None
-
-
-def test_catalog_rejects_duplicate_names() -> None:
-    """Duplicate function names make the definition file ambiguous."""
-    with pytest.raises(ValueError):
-        FunctionCatalog.model_validate([{"name": "fn_a"}, {"name": "fn_a"}])
-
-
-def test_catalog_ignores_unknown_fields() -> None:
-    """An unexpected extra field must not break the whole dataset."""
-    catalog = FunctionCatalog.model_validate([{"name": "fn_a", "extra": 1}])
-    assert catalog.names == ["fn_a"]
-
-
-def test_coerce_parameters_converts_number_to_float() -> None:
-    """Integers are accepted for ``number`` arguments and become floats."""
-    parameters = coerce_parameters(make_spec(), {"a": 2, "b": 3.5})
-    assert parameters == {"a": 2.0, "b": 3.5}
-    assert isinstance(parameters["a"], float)
-
-
-def test_coerce_parameters_rejects_booleans_as_numbers() -> None:
-    """``True`` is a boolean in JSON, not the number 1."""
-    with pytest.raises(SchemaValidationError):
-        coerce_parameters(make_spec(), {"a": True, "b": 1})
-
-
-def test_coerce_parameters_reports_missing_and_unexpected() -> None:
-    """Both missing and unexpected arguments are rejected."""
-    with pytest.raises(SchemaValidationError, match="missing"):
-        coerce_parameters(make_spec(), {"a": 1})
-    with pytest.raises(SchemaValidationError, match="unexpected"):
-        coerce_parameters(make_spec(), {"a": 1, "b": 2, "c": 3})
-
-
-def test_build_produces_exactly_three_keys() -> None:
+def test_build_call_has_exactly_three_keys() -> None:
     """The output format of the subject must be respected exactly."""
-    call = FunctionCall.build("sum of 2 and 3", make_spec(), {"a": 2, "b": 3})
+    call = build_call("sum of 2 and 3", add_spec(), {"a": 2, "b": 3})
     assert set(call.model_dump()) == {"prompt", "name", "parameters"}
     assert call.name == "fn_add_numbers"
-    assert call.parameters == {"a": 2.0, "b": 3.0}
+    assert call.parameters == {"a": 2, "b": 3}
+
+
+def test_build_call_rejects_missing_argument() -> None:
+    """Every parameter must be present."""
+    with pytest.raises(ValueError, match="expected arguments"):
+        build_call("sum of 2 and 3", add_spec(), {"a": 2})
+
+
+def test_build_call_rejects_unknown_argument() -> None:
+    """No extra argument is allowed."""
+    with pytest.raises(ValueError):
+        build_call("sum", add_spec(), {"a": 1, "b": 2, "c": 3})
+
+
+def test_nested_parameter_definitions_are_kept() -> None:
+    """An object argument keeps its own fields, an array keeps its element type."""
+    spec = FunctionSpec.model_validate(
+        {
+            "name": "fn_move",
+            "parameters": {
+                "position": {
+                    "type": "object",
+                    "properties": {
+                        "x": {"type": "number"},
+                        "y": {"type": "number", "description": "vertical"},
+                    },
+                    "required": ["x", "y"],
+                },
+                "tags": {"type": "array", "items": {"type": "string"}},
+            },
+        }
+    )
+    position = spec.parameters["position"]
+    assert position.properties is not None
+    assert set(position.properties) == {"x", "y"}
+    assert position.properties["x"].type == "number"
+    assert position.properties["y"].description == "vertical"
+    assert position.required == ["x", "y"]
+
+    tags = spec.parameters["tags"]
+    assert tags.items is not None
+    assert tags.items.type == "string"
+
+
+def test_unknown_fields_in_definitions_are_ignored() -> None:
+    """A peer-review dataset may add fields; that must not break the run."""
+    spec = FunctionSpec.model_validate({"name": "fn_a", "extra": 1})
+    assert spec.name == "fn_a"
+    assert spec.parameters == {}

@@ -1,153 +1,91 @@
-"""The constrained decoding loop.
-
-One step of the loop:
-
-1. ``logits = model.get_logits_from_input_ids(input_ids)``
-2. mask: for every candidate token, test its text against the grammar and set
-   the logit of invalid tokens to ``-inf``;
-3. pick the best remaining token (**greedy** argmax: deterministic and more
-   accurate than sampling with a 0.6B model);
-4. append the token text to the output, advance the grammar, append the token
-   id to ``input_ids`` and repeat until the grammar is complete.
-
-Performance notes, because the SDK only exposes full-sequence logits (no KV
-cache) and every step re-encodes the whole sequence:
-
-* keep the prompt short and the output minimal (no indentation, no spaces);
-* stop the moment the grammar reaches its final state;
-* iterating over the whole vocabulary at every step is expensive: group tokens
-  by their first character once, and prune with the grammar state, instead of
-  testing every token every time.
-"""
+"""Prompt building, vocabulary access and the constrained decoding loop."""
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+import json
+from pathlib import Path
+from typing import Any
 
-from src.grammar import CallGrammar
-from src.models import FunctionCatalog, FunctionSpec
-from src.vocab import Vocab
+from src.models import FunctionSpec
 
 
-class LogitsModel(Protocol):
-    """The part of ``llm_sdk.Small_LLM_Model`` this project relies on."""
+def build_prompt(functions: list[FunctionSpec], question: str) -> str:
+    """Return the text sent to the model for one question."""
+    lines = [
+        "You are a function calling engine. Reply with JSON only.",
+        "",
+        "Functions:",
+    ]
+    for spec in functions:
+        params = ", ".join(f"{name}: {p.type}" for name, p in spec.parameters.items())
+        lines.append(f"- {spec.name}({params}): {spec.description}")
+    lines += ["", f"Request: {question}", "Function call:"]
+    return "\n".join(lines)
 
-    def get_logits_from_input_ids(self, input_ids: list[int]) -> Any:
-        """Return one logit per token of the vocabulary."""
 
-    def get_path_to_vocab_file(self) -> str:
-        """Return the path to the vocabulary JSON file."""
+def load_vocab(path: str) -> dict[int, str]:
+    """Read the vocabulary file and return ``{token id: raw token string}``.
 
-    def encode(self, text: str) -> Any:
-        """Encode a text into a tensor of token ids."""
+    A ``{token: id}`` file raises a clear error: the id is always the key here.
+
+    Raises:
+        ValueError: If the file is unreadable or has an unexpected layout.
+    """
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"vocabulary unreadable ({path}): {exc}") from exc
+    if not isinstance(document, dict):
+        raise ValueError(f"{path}: a JSON object is expected")
+    vocab: dict[int, str] = {}
+    for key, value in document.items():
+        if not isinstance(value, str):
+            raise ValueError(f"{path}: bad vocabulary entry {key!r}")
+        try:
+            vocab[int(key)] = value
+        except ValueError as exc:
+            raise ValueError(f"{path}: bad token id {key!r}") from exc
+    return vocab
 
 
 class ConstrainedDecoder:
-    """Turn a prompt into a valid function name and argument mapping.
-
-    Attributes:
-        model: The LLM wrapper.
-        vocab: The model vocabulary.
-        max_new_tokens: Safety bound on the number of generated tokens.
-    """
+    """Turn a question into a function name and its arguments."""
 
     def __init__(
         self,
-        model: LogitsModel,
-        vocab: Vocab,
+        model: Any,
+        vocab: dict[int, str],
         max_new_tokens: int = 256,
     ) -> None:
-        """Store the model and vocabulary used for generation.
-
-        Args:
-            model: The LLM wrapper.
-            vocab: The model vocabulary.
-            max_new_tokens: Safety bound on the number of generated tokens.
-        """
+        """Store the SDK model wrapper and its vocabulary."""
         self.model = model
         self.vocab = vocab
         self.max_new_tokens = max_new_tokens
 
-    def select_function(
-        self,
-        catalog: FunctionCatalog,
-        question: str,
-    ) -> FunctionSpec:
-        """Ask the model which function answers ``question``.
-
-        The model must be the one choosing (no keyword heuristics): restrict its
-        choice to the valid names and take the token with the best logit.
-
-        Args:
-            catalog: The available functions.
-            question: The user request.
-
-        Returns:
-            The selected function.
-
-        Raises:
-            GenerationError: If no choice can be made.
-        """
-        raise NotImplementedError(
-            f"function selection is not implemented yet ({len(catalog.root)} "
-            "function(s) available)"
-        )
-
-    def generate_arguments(
-        self,
-        spec: FunctionSpec,
-        question: str,
-    ) -> dict[str, Any]:
-        """Generate the arguments of ``spec`` for ``question``.
-
-        Args:
-            spec: The selected function.
-            question: The user request.
-
-        Returns:
-            A mapping of argument names to decoded JSON values.
-
-        Raises:
-            GenerationError: If generation fails or exceeds ``max_new_tokens``.
-        """
-        raise NotImplementedError(
-            f"argument generation is not implemented yet for {spec.name}"
-        )
-
     def generate_call(
         self,
-        catalog: FunctionCatalog,
+        functions: list[FunctionSpec],
         question: str,
     ) -> tuple[FunctionSpec, dict[str, Any]]:
-        """Select a function and generate its arguments.
+        """Generate one call for ``question``.
 
-        Implement this by building the prompt (:func:`src.prompt.build_prompt`),
-        generating the call text with a :class:`~src.grammar.CallGrammar`, and
-        parsing the result.
+        The loop to write, once the token -> text mapping is right (import
+        ``CallGrammar`` from :mod:`src.grammar`)::
 
-        Args:
-            catalog: The available functions.
-            question: The user request.
-
-        Returns:
-            The selected function and its arguments.
-
-        Raises:
-            GenerationError: If no valid call can be generated.
-        """
-        raise NotImplementedError("generate_call is not implemented yet")
-
-    def _allowed_logits(self, grammar: CallGrammar, logits: list[float]) -> list[float]:
-        """Return ``logits`` with ``-inf`` on every token the grammar rejects.
-
-        Args:
-            grammar: The current grammar state.
-            logits: The raw logits of the model.
+            input_ids = model.encode(build_prompt(functions, question))
+            text = ""
+            while not grammar.is_complete:
+                logits = model.get_logits_from_input_ids(input_ids)
+                allowed = [tid for tid, tok in vocab if grammar.can_accept(tok)]
+                best = max(allowed, key=lambda tid: logits[tid])
+                text += vocab[best]
+                grammar.accept(vocab[best])
+                input_ids += [best]
 
         Returns:
-            The masked logits.
+            The selected function and its decoded arguments.
 
         Raises:
-            GenerationError: If no token is allowed in the current state.
+            ValueError: If no token is allowed or the budget is exhausted.
         """
-        raise NotImplementedError("token masking is not implemented yet")
+        raise NotImplementedError("ConstrainedDecoder.generate_call")
